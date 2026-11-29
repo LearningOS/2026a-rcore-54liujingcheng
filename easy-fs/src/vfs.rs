@@ -1,3 +1,5 @@
+use core::any::Any;
+
 use super::{
     block_cache_sync_all, get_block_cache, BlockDevice, DirEntry, DiskInode, DiskInodeType,
     EasyFileSystem, DIRENT_SZ,
@@ -182,5 +184,136 @@ impl Inode {
             }
         });
         block_cache_sync_all();
+    }
+    ///link file
+    pub fn link(&self, old: &str, new: &str) -> isize{
+        let mut fs = self.fs.lock();
+        let res = self.modify_disk_inode(|root_inode| {
+            // append file in the dirent
+            let file_count = (root_inode.size as usize) / DIRENT_SZ;
+            let mut tmpdirent = DirEntry::empty();
+            let mut id =0;
+            for i in 0..file_count {
+                assert_eq!(
+                    root_inode.read_at(DIRENT_SZ * i, tmpdirent.as_bytes_mut(), &self.block_device,),
+                    DIRENT_SZ,
+                );
+                if tmpdirent.name() == old {
+                    id = tmpdirent.inode_id() as u32;
+                }
+            }
+            if id == 0{
+                return -1;
+            }
+            let new_size = (file_count + 1) * DIRENT_SZ;
+            // increase size
+            self.increase_size(new_size as u32, root_inode, &mut fs);
+            // write dirent
+            let dirent = DirEntry::new(new, id);
+            root_inode.write_at(
+                file_count * DIRENT_SZ,
+                dirent.as_bytes(),
+                &self.block_device,
+            );
+            return 0;
+        });
+        block_cache_sync_all();
+        res
+    }
+    ///unlink file
+    pub fn unlink(&self, name: &str) -> isize{
+        let mut fs = self.fs.lock();
+        let res = self.modify_disk_inode(|root_inode| -> i32 {
+            // append file in the dirent
+            let file_count = (root_inode.size as usize) / DIRENT_SZ;
+            let mut tmpdirent = DirEntry::empty();
+            let mut id =0;
+            for i in 0..file_count {
+                assert_eq!(
+                    root_inode.read_at(DIRENT_SZ * i, tmpdirent.as_bytes_mut(), &self.block_device,),
+                    DIRENT_SZ,
+                );
+                if tmpdirent.name() == name {
+                    id = tmpdirent.inode_id() as u32;
+                    let buf = [0;DIRENT_SZ];
+                    root_inode.write_at(
+                        i * DIRENT_SZ,
+                        &buf,
+                        &self.block_device,
+                    );
+                }
+            }
+            if id == 0{
+                return -1;
+            }
+            for i in 0..file_count {
+                assert_eq!(
+                    root_inode.read_at(DIRENT_SZ * i, tmpdirent.as_bytes_mut(), &self.block_device,),
+                    DIRENT_SZ,
+                );
+                if tmpdirent.inode_id() == id {
+                    return 0;
+                }
+            }
+            return id as i32;
+        });
+        if res == -1{
+            return -1;
+        }else if res == 0{
+            block_cache_sync_all();
+            return 0;
+        }
+        let (block_id, block_offset) = fs.get_disk_inode_pos(res as u32);
+        let blocks = Arc::new(Self::new(
+            block_id,
+            block_offset,
+            self.fs.clone(),
+            self.block_device.clone(),
+        )).modify_disk_inode(|disk_inode|{
+            disk_inode.clear_size(&self.block_device)
+        });
+        for block_id in blocks {
+            fs.dealloc_data(block_id);
+        }
+        fs.inode_bitmap.dealloc(&self.block_device, res as usize);
+        block_cache_sync_all();
+        0
+    }
+    ///inode -> id
+    pub fn inode_id(&self) -> u32 {
+        let fs = self.fs.lock();
+        fs.get_inode_id(self.block_id, self.block_offset)
+    }
+    ///get mode
+    pub fn mode(&self) -> u32 {
+        self.read_disk_inode(|disk_inode|{
+            if disk_inode.type_ == DiskInodeType::Directory{
+                return 1;
+            }else if disk_inode.type_ == DiskInodeType::File{
+                return 2;
+            }else {
+                return 0;
+            }
+        })
+    }
+    /// get nlink
+    pub fn nlink(&self,target: &Arc<Inode>) -> u32{
+        self.modify_disk_inode(|root_inode| -> u32 {
+            // append file in the dirent
+            let file_count = (root_inode.size as usize) / DIRENT_SZ;
+            let mut tmpdirent = DirEntry::empty();
+            let mut count: u32 = 0;
+            let id = target.inode_id();
+            for i in 0..file_count {
+                assert_eq!(
+                    root_inode.read_at(DIRENT_SZ * i, tmpdirent.as_bytes_mut(), &self.block_device,),
+                    DIRENT_SZ,
+                );
+                if tmpdirent.inode_id() == id {
+                    count += 1;
+                }
+            }
+            return count;
+        })
     }
 }

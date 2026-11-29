@@ -1,0 +1,5 @@
+fstat:写一个辅助的函数，从inode转inode_id，File特型加一个方法获取Inode_id，然后让OSInnode实现这个方法。
+
+从进程的文件描述符表中得到泛型的Arc，然后用inode_id方法得到id。其他参数也用Inode实现对应方法来解决。
+
+为了写入stat指针，处理跨页的情况，先把参数依次写入一个缓冲区，translated_byte_buffer获得对应进程页表下的内存位置，把缓冲区的字节覆写上去

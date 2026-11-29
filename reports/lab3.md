@@ -1,0 +1,5 @@
+unlinkat:在modify_disk_inode中再调用这个方法可能导致死锁，于是分成两个部分。第一个循环，查找name对应的id以及检查是否有多个相同的inode_id
+
+第二部分用get_disk_inode_pos获取块号和偏移量，并构造新的Inode，获取对应的DiskInode的可变引用进行clear_size()，随后迭代回收数据块。
+
+最后还需要更新inode的位图，同步缓存。

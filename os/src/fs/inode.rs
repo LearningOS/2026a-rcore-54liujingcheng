@@ -56,6 +56,7 @@ impl OSInode {
 }
 
 lazy_static! {
+    /// root inode
     pub static ref ROOT_INODE: Arc<Inode> = {
         let efs = EasyFileSystem::open(BLOCK_DEVICE.clone());
         Arc::new(EasyFileSystem::root_inode(&efs))
@@ -155,5 +156,9 @@ impl File for OSInode {
             total_write_size += write_size;
         }
         total_write_size
+    }
+    fn inode(&self) ->Option<Arc<easy_fs::Inode>> {
+        let inner = self.inner.exclusive_access();
+        Some(Arc::clone(&inner.inode))
     }
 }

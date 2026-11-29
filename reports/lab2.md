@@ -1,0 +1,5 @@
+linkat:方便起见没有在inode里面添加硬链接数字段
+
+在Inode结构体下增加link方法，从根目录下依次读取Dirent，找old文件
+
+获得old文件的inode_id之后，用这个id和new名字构造新的Dirent，添加到根目录Dirent的末尾，然后同步缓存。
