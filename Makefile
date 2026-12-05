@@ -1,5 +1,7 @@
 CONTAINER_NAME ?= rcore-container-qemu8
 DOCKER_NAME ?= rcore-docker-qemu8
+DOCKER_SHELL = docker exec -it --user "$$(id -u):$$(id -g)" \
+	-e CARGO_HOME="/tmp/rcore-cargo-$$(id -u)" "$(CONTAINER_NAME)" bash
 .PHONY: docker build_docker attach_docker rebuild_docker fmt
 
 docker:
@@ -15,7 +17,7 @@ docker:
 			echo "🔧 container isn't running，start launching..."; \
 			docker start ${CONTAINER_NAME}; \
 		fi; \
-		docker exec -it ${CONTAINER_NAME} bash; \
+		$(DOCKER_SHELL); \
 	else \
 		echo "🚀 no existing container is found: ${CONTAINER_NAME}，start creating new container..."; \
 		docker run --network host -it -d \
@@ -24,7 +26,7 @@ docker:
 			-w /mnt \
 			${DOCKER_NAME} \
 			bash; \
-		docker exec -it ${CONTAINER_NAME} bash; \
+		$(DOCKER_SHELL); \
 	fi
 
 # build docker if container doesn't exist
@@ -39,7 +41,7 @@ attach_docker:
 		if ! docker ps --filter "name=^/${CONTAINER_NAME}$$" --format "{{.Names}}" | grep -q "${CONTAINER_NAME}"; then \
 			docker start ${CONTAINER_NAME}; \
 		fi; \
-		docker exec -it ${CONTAINER_NAME} bash; \
+		$(DOCKER_SHELL); \
 	else \
 		echo "❌ no existing container is found: ${CONTAINER_NAME}，please run 'make docker' to create container"; \
 	fi
@@ -54,7 +56,7 @@ rebuild_docker:
 		-w /mnt \
 		${DOCKER_NAME} \
 		bash; \
-	docker exec -it ${CONTAINER_NAME} bash;
+		$(DOCKER_SHELL);
 
 fmt:
 	cd os ; cargo fmt; cd ..

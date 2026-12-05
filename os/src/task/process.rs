@@ -49,6 +49,18 @@ pub struct ProcessControlBlockInner {
     pub semaphore_list: Vec<Option<Arc<Semaphore>>>,
     /// condvar list
     pub condvar_list: Vec<Option<Arc<Condvar>>>,
+    ///res vec
+    pub available: Vec<u32>,
+    ///alloc matrix
+    pub allocation: Vec<Vec<u32>>,
+    ///need matrix
+    pub need: Vec<Vec<u32>>,
+    ///mutex_id -> avail_id
+    pub m_a: Vec<u32>,
+    ///semaphore_id -> avail_id
+    pub s_a: Vec<u32>,
+    ///deadlock detect
+    pub is_detect: bool,
 }
 
 impl ProcessControlBlockInner {
@@ -119,6 +131,12 @@ impl ProcessControlBlock {
                     mutex_list: Vec::new(),
                     semaphore_list: Vec::new(),
                     condvar_list: Vec::new(),
+                    available: Vec::new(),
+                    allocation: vec![vec![0;0];1],
+                    need: vec![vec![0;0];1],
+                    m_a: Vec::new(),
+                    s_a: Vec::new(),
+                    is_detect: false,
                 })
             },
         });
@@ -245,6 +263,12 @@ impl ProcessControlBlock {
                     mutex_list: Vec::new(),
                     semaphore_list: Vec::new(),
                     condvar_list: Vec::new(),
+                    available: Vec::new(),
+                    allocation: vec![Vec::new()],
+                    need: vec![Vec::new()],
+                    m_a: Vec::new(),
+                    s_a: Vec::new(),
+                    is_detect:false,
                 })
             },
         });

@@ -1,0 +1,1 @@
+直接复制粘贴sys_get_time和get_buf，然后补充几个use。

@@ -2,6 +2,7 @@ use crate::sync::{Condvar, Mutex, MutexBlocking, MutexSpin, Semaphore};
 use crate::task::{block_current_and_run_next, current_process, current_task};
 use crate::timer::{add_timer, get_time_ms};
 use alloc::sync::Arc;
+use alloc::vec;
 /// sleep syscall
 pub fn sys_sleep(ms: usize) -> isize {
     trace!(
@@ -41,6 +42,7 @@ pub fn sys_mutex_create(blocking: bool) -> isize {
         Some(Arc::new(MutexBlocking::new()))
     };
     let mut process_inner = process.inner_exclusive_access();
+    let res: isize;
     if let Some(id) = process_inner
         .mutex_list
         .iter()
@@ -49,11 +51,28 @@ pub fn sys_mutex_create(blocking: bool) -> isize {
         .map(|(id, _)| id)
     {
         process_inner.mutex_list[id] = mutex;
-        id as isize
+        res = id as isize;
     } else {
         process_inner.mutex_list.push(mutex);
-        process_inner.mutex_list.len() as isize - 1
+        res = process_inner.mutex_list.len() as isize - 1;
     }
+    process_inner.available.push(1);
+    let m:u32 = process_inner.available.len() as u32 - 1;
+    let allocation = &mut process_inner.allocation;
+    for i in 0..allocation.len() {
+        allocation[i].push(0);
+    }
+    let need = &mut process_inner.need;
+    for i in 0..need.len() {
+        need[i].push(0);
+    }
+    let m_a = &mut process_inner.m_a;
+    if res > m_a.len() as isize - 1 {
+        m_a.push(m);
+    }else {
+        m_a[res as usize] = m;
+    }
+    res
 }
 /// mutex lock syscall
 pub fn sys_mutex_lock(mutex_id: usize) -> isize {
@@ -69,11 +88,49 @@ pub fn sys_mutex_lock(mutex_id: usize) -> isize {
             .tid
     );
     let process = current_process();
-    let process_inner = process.inner_exclusive_access();
+    let mut process_inner = process.inner_exclusive_access();
+    let id = process_inner.m_a[mutex_id];
+    let tid = current_task().unwrap().inner_exclusive_access().res.as_ref().unwrap().tid;
+    process_inner.need[tid][id as usize] += 1;
     let mutex = Arc::clone(process_inner.mutex_list[mutex_id].as_ref().unwrap());
+    if process_inner.is_detect == true {
+        let mut work = process_inner.available.clone();
+        let mut finish = vec![false;process_inner.thread_count()];
+        loop{
+            let mut flag = 0;
+            for i in 0..finish.len() {
+                if finish[i] == false {
+                    let mut flag2 = 0;
+                    for j in 0..work.len() {
+                        if process_inner.need[i][j] > work[j] {
+                            flag2 = 1;
+                            break;
+                        }
+                    }
+                    if flag2 == 0 {
+                        for j in 0..work.len() {
+                            work[j] += process_inner.allocation[i][j];
+                        }
+                        finish[i] = true;
+                        flag = 1;
+                        break;
+                    }
+                }
+            }
+            if flag == 0{
+                for i in 0..finish.len() {
+                    if finish[i] == false {
+                        process_inner.need[tid][id as usize] -= 1;
+                        return -0xDEAD;
+                    }
+                }
+                break;
+            }
+        }
+    }
     drop(process_inner);
     drop(process);
-    mutex.lock();
+    mutex.lock(mutex_id);
     0
 }
 /// mutex unlock syscall
@@ -94,7 +151,7 @@ pub fn sys_mutex_unlock(mutex_id: usize) -> isize {
     let mutex = Arc::clone(process_inner.mutex_list[mutex_id].as_ref().unwrap());
     drop(process_inner);
     drop(process);
-    mutex.unlock();
+    mutex.unlock(mutex_id);
     0
 }
 /// semaphore create syscall
@@ -127,6 +184,22 @@ pub fn sys_semaphore_create(res_count: usize) -> isize {
             .push(Some(Arc::new(Semaphore::new(res_count))));
         process_inner.semaphore_list.len() - 1
     };
+    let m:u32 = process_inner.available.len() as u32;
+    process_inner.available.push(res_count as u32);
+    let allocation = &mut process_inner.allocation;
+    for i in 0..allocation.len() {
+        allocation[i].push(0);
+    }
+    let need = &mut process_inner.need;
+    for i in 0..need.len() {
+        need[i].push(0);
+    }
+    let s_a = &mut process_inner.s_a;
+    if id == s_a.len() {
+        s_a.push(m);
+    }else {
+        s_a[id as usize] = m;
+    }
     id as isize
 }
 /// semaphore up syscall
@@ -146,7 +219,7 @@ pub fn sys_semaphore_up(sem_id: usize) -> isize {
     let process_inner = process.inner_exclusive_access();
     let sem = Arc::clone(process_inner.semaphore_list[sem_id].as_ref().unwrap());
     drop(process_inner);
-    sem.up();
+    sem.up(sem_id);
     0
 }
 /// semaphore down syscall
@@ -163,10 +236,48 @@ pub fn sys_semaphore_down(sem_id: usize) -> isize {
             .tid
     );
     let process = current_process();
-    let process_inner = process.inner_exclusive_access();
+    let mut process_inner = process.inner_exclusive_access();
+    let id = process_inner.s_a[sem_id];
+    let tid = current_task().unwrap().inner_exclusive_access().res.as_ref().unwrap().tid;
+    process_inner.need[tid][id as usize] += 1;
     let sem = Arc::clone(process_inner.semaphore_list[sem_id].as_ref().unwrap());
+    if process_inner.is_detect == true {
+        let mut work = process_inner.available.clone();
+        let mut finish = vec![false;process_inner.thread_count()];
+        loop{
+            let mut flag = 0;
+            for i in 0..finish.len() {
+                if finish[i] == false {
+                    let mut flag2 = 0;
+                    for j in 0..work.len() {
+                        if process_inner.need[i][j] > work[j] {
+                            flag2 = 1;
+                            break;
+                        }
+                    }
+                    if flag2 == 0 {
+                        for j in 0..work.len() {
+                            work[j] += process_inner.allocation[i][j];
+                        }
+                        finish[i] = true;
+                        flag = 1;
+                        break;
+                    }
+                }
+            }
+            if flag == 0{
+                for i in 0..finish.len() {
+                    if finish[i] == false {
+                        process_inner.need[tid][id as usize] -= 1;
+                        return -0xDEAD;
+                    }
+                }
+                break;
+            }
+        }
+    }
     drop(process_inner);
-    sem.down();
+    sem.down(sem_id);
     0
 }
 /// condvar create syscall
@@ -239,7 +350,7 @@ pub fn sys_condvar_wait(condvar_id: usize, mutex_id: usize) -> isize {
     let condvar = Arc::clone(process_inner.condvar_list[condvar_id].as_ref().unwrap());
     let mutex = Arc::clone(process_inner.mutex_list[mutex_id].as_ref().unwrap());
     drop(process_inner);
-    condvar.wait(mutex);
+    condvar.wait(mutex,mutex_id);
     0
 }
 /// enable deadlock detection syscall
@@ -247,5 +358,16 @@ pub fn sys_condvar_wait(condvar_id: usize, mutex_id: usize) -> isize {
 /// YOUR JOB: Implement deadlock detection, but might not all in this syscall
 pub fn sys_enable_deadlock_detect(_enabled: usize) -> isize {
     trace!("kernel: sys_enable_deadlock_detect NOT IMPLEMENTED");
-    -1
+    let process = current_process();
+    let mut process_inner = process.inner_exclusive_access();
+    if _enabled == 1 {
+        process_inner.is_detect = true;
+    }
+    else if _enabled == 0{
+        process_inner.is_detect = false;
+    }
+    else {
+        return -1;
+    }
+    return 0;
 }

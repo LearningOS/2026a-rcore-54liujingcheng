@@ -38,6 +38,7 @@ pub use processor::{
 };
 pub use signal::SignalFlags;
 pub use task::{TaskControlBlock, TaskStatus};
+pub use crate::mm::{translated_byte_buffer, VirtAddr, MapPermission};
 
 /// Make current task suspended and switch to the next task
 pub fn suspend_current_and_run_next() {
@@ -165,6 +166,9 @@ pub fn exit_current_and_run_next(exit_code: i32) {
     // we do not have to save task context
     let mut _unused = TaskContext::zero_init();
     schedule(&mut _unused as *mut _);
+}
+pub(crate) fn get_current_buf(ptr: *const u8, len: usize) -> Vec<&'static mut [u8]>{
+    translated_byte_buffer(current_user_token(), ptr, len)
 }
 
 lazy_static! {

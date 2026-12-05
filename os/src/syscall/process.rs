@@ -3,8 +3,9 @@ use crate::{
     mm::{translated_ref, translated_refmut, translated_str},
     task::{
         current_process, current_task, current_user_token, exit_current_and_run_next, pid2process,
-        suspend_current_and_run_next, SignalFlags,
+        suspend_current_and_run_next, SignalFlags,get_current_buf
     },
+    timer::get_time_us,
 };
 use alloc::{string::String, sync::Arc, vec::Vec};
 
@@ -152,11 +153,22 @@ pub fn sys_kill(pid: usize, signal: u32) -> isize {
 /// HINT: You might reimplement it with virtual memory management.
 /// HINT: What if [`TimeVal`] is splitted by two pages ?
 pub fn sys_get_time(_ts: *mut TimeVal, _tz: usize) -> isize {
-    trace!(
-        "kernel:pid[{}] sys_get_time NOT IMPLEMENTED",
-        current_task().unwrap().process.upgrade().unwrap().getpid()
-    );
-    -1
+    trace!("kernel: sys_get_time");
+    let us = get_time_us();
+    let tmp = TimeVal {
+        sec: us / 1_000_000,
+        usec: us % 1_000_000,
+    };
+    unsafe{
+        let mut _vec = get_current_buf(_ts as *const u8, 16);
+        if _vec.len() == 1 {
+            _vec[0].as_mut_ptr().copy_from(&tmp as *const TimeVal as *const u8, 16);
+        }else {
+            _vec[0].as_mut_ptr().copy_from(&(tmp.sec) as *const usize as *const u8, 8);
+            _vec[1].as_mut_ptr().copy_from(&(tmp.usec) as *const usize as *const u8, 8);
+        }
+    }
+    0
 }
 
 /// mmap syscall
